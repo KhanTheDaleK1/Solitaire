@@ -8,5 +8,5 @@ services:
     ports:
       - "8085:80"
     environment:
-      - VIRTUAL_HOST=solitare.beechem.site
-      - LETSENCRYPT_HOST=solitare.beechem.site
+      - VIRTUAL_HOST=solitare.beechem.dev
+      - LETSENCRYPT_HOST=solitare.beechem.dev

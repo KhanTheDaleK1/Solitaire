@@ -1,6 +1,6 @@
 # Solitaire | MobilityWare Klondike PWA
 
-A fast, touch-optimized, offline-capable **MobilityWare Solitaire** clone built as a Progressive Web Application (PWA), live at [solitaire.beechem.site](https://solitaire.beechem.site) (and [solitare.beechem.site](https://solitare.beechem.site)). Features 3D card flip animations, realistic card foley & ascending foundation chimes, Winning Deals, Daily Challenges, Jigsaw Puzzle events, Rankings, customizable card faces/backs/backgrounds, and Google & GitHub cloud sync.
+A fast, touch-optimized, offline-capable **MobilityWare Solitaire** clone built as a Progressive Web Application (PWA), live at [solitaire.beechem.dev](https://solitaire.beechem.dev) (and [solitare.beechem.dev](https://solitare.beechem.dev)). Features 3D card flip animations, realistic card foley & ascending foundation chimes, Winning Deals, Daily Challenges, Jigsaw Puzzle events, Rankings, customizable card faces/backs/backgrounds, and Google & GitHub cloud sync.
 
 ![Solitaire PWA Icon](/public/icons/icon-192.png)
 
@@ -95,4 +95,4 @@ npm run dev
 
 ## License
 
-MIT © [Evan Beechem](https://beechem.site)
+MIT © [Evan Beechem](https://beechem.dev)

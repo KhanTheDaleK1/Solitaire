@@ -65,7 +65,7 @@ function setEnvVar(envContent, key, val) {
 }
 
 function getBaseOrigin(req) {
-  const host = req.headers['x-forwarded-host'] || req.headers.host || 'solitaire.beechem.site';
+  const host = req.headers['x-forwarded-host'] || req.headers.host || 'solitaire.beechem.dev';
   const proto = req.headers['x-forwarded-proto'] || (host.includes('localhost') || host.includes('127.0.0.1') ? 'http' : 'https');
   return `${proto}://${host}`;
 }
