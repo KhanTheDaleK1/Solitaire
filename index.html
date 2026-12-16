@@ -677,6 +677,7 @@
         <div class="modal-body">
           <div id="auth-logged-out" class="auth-view">
             <p class="auth-intro">Sign in with your GitHub or Google account to sync high scores, crowns, puzzles, and rankings across devices.</p>
+            <p class="auth-unverified-note" role="note">⚠️ Quick username/email sign-ins below are <strong>unverified instant profiles</strong> — they do not prove you own that GitHub/Google account. Use the OAuth buttons above (when configured) for verified sign-in.</p>
 
             <button id="btn-github-login" class="oauth-btn oauth-github">
               <svg viewBox="0 0 24 24" class="oauth-icon" fill="currentColor">
@@ -697,7 +698,8 @@
 
             <!-- Direct In-App GitHub Sign-In -->
             <div class="auth-handle-card">
-              <span class="auth-handle-title">Quick GitHub Account Sign-In</span>
+              <span class="auth-handle-title">Quick GitHub Account Sign-In (unverified)</span>
+              <span class="auth-handle-note">Instant public-profile lookup — does not verify ownership of the account.</span>
               <div class="auth-handle-row">
                 <input type="text" id="input-github-username" class="auth-input" placeholder="Your GitHub username" value="" />
                 <button id="btn-save-username" class="btn-primary auth-mini-btn">Sign In</button>
@@ -706,7 +708,8 @@
 
             <!-- Direct In-App Google Sign-In -->
             <div class="auth-handle-card">
-              <span class="auth-handle-title">Quick Google Account Sign-In</span>
+              <span class="auth-handle-title">Quick Google Account Sign-In (unverified)</span>
+              <span class="auth-handle-note">Instant profile from a typed email — does not verify control of that email.</span>
               <div class="auth-handle-row">
                 <input type="email" id="input-google-email" class="auth-input" placeholder="you@example.com" value="" />
                 <button id="btn-save-google" class="btn-primary auth-mini-btn">Sign In</button>

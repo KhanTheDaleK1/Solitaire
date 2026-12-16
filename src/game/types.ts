@@ -94,4 +94,8 @@ export interface AuthUser {
   email: string | null;
   photoURL: string | null;
   provider: 'google' | 'github' | 'guest';
+  /** Per-user HMAC token issued by the server for /api/cloud/sync. Absent for guests / Firebase users. */
+  syncToken?: string;
+  /** True for instant-profile sign-ins (typed GitHub username / Google email) that are NOT verified OAuth. */
+  unverified?: boolean;
 }

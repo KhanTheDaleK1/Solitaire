@@ -1451,7 +1451,12 @@ class SolitaireApp {
 
       document.getElementById('user-name')!.textContent = user.displayName || 'Player';
       document.getElementById('user-email')!.textContent = user.email || '';
-      document.getElementById('user-provider')!.textContent = `${user.provider.toUpperCase()} VERIFIED`;
+      const badgeEl = document.getElementById('user-provider')!;
+      const unverified = this.auth.isUnverifiedUser(user);
+      badgeEl.textContent = unverified
+        ? `${user.provider.toUpperCase()} UNVERIFIED`
+        : `${user.provider.toUpperCase()} VERIFIED`;
+      badgeEl.classList.toggle('user-badge-unverified', unverified);
       const userImg = document.getElementById('user-avatar') as HTMLImageElement;
       if (user.photoURL) userImg.src = user.photoURL;
     } else {

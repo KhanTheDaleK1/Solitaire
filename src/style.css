@@ -2002,6 +2002,28 @@ body.deck-mario-waifu .mario-ace-svg {
   color: var(--accent-gold);
 }
 
+.auth-handle-note {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.auth-unverified-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #f5c542;
+  background: rgba(245, 197, 66, 0.10);
+  border: 1px solid rgba(245, 197, 66, 0.35);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin: 0 0 12px;
+}
+
+.user-badge-unverified {
+  background: rgba(245, 197, 66, 0.18);
+  color: #f5c542;
+}
+
 .auth-handle-row {
   display: flex;
   gap: 8px;

@@ -90,6 +90,76 @@ function sanitizeOAuthUser(input) {
   return { uid, displayName, email, photoURL, provider };
 }
 
+// --- Cloud sync auth ---------------------------------------------------
+// Per-user sync tokens are HMAC-SHA256(uid) under a server secret resolved
+// from SOLITAIRE_SYNC_SECRET, falling back to SOLITAIRE_ADMIN_TOKEN (env
+// only, never hardcoded). A token for one uid must not authorize another.
+// Guest uids (uid === 'guest' or starting 'guest_') stay unauthenticated
+// for backward compatibility; every other uid requires a valid token.
+function getSyncSecret() {
+  return process.env.SOLITAIRE_SYNC_SECRET || process.env.SOLITAIRE_ADMIN_TOKEN || '';
+}
+
+function deriveSyncToken(uid, secret = getSyncSecret()) {
+  if (!secret || !uid) return null;
+  return crypto.createHmac('sha256', secret).update(String(uid)).digest('hex');
+}
+
+function isGuestUid(uid) {
+  return typeof uid === 'string' && (uid === 'guest' || uid.toLowerCase().startsWith('guest_') || uid.toLowerCase().startsWith('guest-'));
+}
+
+function safeEqualStr(a, b) {
+  const bufA = Buffer.from(String(a));
+  const bufB = Buffer.from(String(b));
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
+
+function extractSyncToken(req, parsedUrl) {
+  const auth = req.headers.authorization;
+  if (typeof auth === 'string' && auth.toLowerCase().startsWith('bearer ')) {
+    const bearer = auth.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  const headerToken = req.headers['x-sync-token'];
+  if (typeof headerToken === 'string' && headerToken.trim()) return headerToken.trim();
+  // Query fallback is for GET requests only (headers are preferred).
+  if (req.method === 'GET' && parsedUrl) {
+    const queryToken = parsedUrl.searchParams.get('token');
+    if (queryToken) return queryToken;
+  }
+  return null;
+}
+
+function authorizeCloudSync(req, uid, parsedUrl) {
+  if (isGuestUid(uid)) return { ok: true };
+  const secret = getSyncSecret();
+  if (!secret) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Unauthorized: cloud sync requires sign-in, but no sync secret is configured on the server (set SOLITAIRE_SYNC_SECRET or SOLITAIRE_ADMIN_TOKEN).'
+    };
+  }
+  const provided = extractSyncToken(req, parsedUrl);
+  if (!provided) {
+    return { ok: false, status: 401, error: 'Unauthorized: sync token required for this user. Sign in again to obtain one.' };
+  }
+  const expected = deriveSyncToken(uid, secret);
+  if (!expected || !safeEqualStr(provided, expected)) {
+    return { ok: false, status: 403, error: 'Forbidden: sync token does not match this user.' };
+  }
+  return { ok: true };
+}
+
+function attachSyncFields(safeUser, { unverified = false } = {}) {
+  const out = { ...safeUser };
+  if (unverified) out.unverified = true;
+  const token = isGuestUid(safeUser.uid) ? null : deriveSyncToken(safeUser.uid);
+  if (token) out.syncToken = token;
+  return out;
+}
+
 function safeJsonForScript(value) {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 }
@@ -139,7 +209,7 @@ function renderOAuthSuccessPopup(authUser, req) {
   <h2>Signed In as ${escapeHtml(safeUser.displayName)}!</h2>
   <p style="opacity: 0.85;">Syncing your MobilityWare Solitaire profile...</p>
   <script>
-    const user = ${safeJsonForScript(safeUser)};
+    const user = ${safeJsonForScript(attachSyncFields(safeUser))};
     try {
       localStorage.setItem('solitaire_auth_user', JSON.stringify(user));
     } catch (e) {}
@@ -253,6 +323,9 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 3. API Route: Live GitHub Profile Lookup (works without OAuth Client Secret!)
+  // NOTE: this is an *instant* (unverified) profile lookup — the response is
+  // labelled `unverified: true` so the UI never presents it as a verified
+  // OAuth sign-in. Upstream failures return 502 instead of fabricating a user.
   if (pathname === '/api/auth/github/profile' && req.method === 'GET') {
     const username = (parsedUrl.searchParams.get('username') || '').trim().replace(/^@/, '');
     if (!username) {
@@ -261,8 +334,9 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    const githubApiBase = (process.env.GITHUB_API_BASE || 'https://api.github.com').replace(/\/+$/, '');
     try {
-      const ghRes = await fetch(`https://api.github.com/users/${encodeURIComponent(username)}`, {
+      const ghRes = await fetch(`${githubApiBase}/users/${encodeURIComponent(username)}`, {
         headers: {
           'User-Agent': 'MobilityWare-Solitaire-PWA',
           'Accept': 'application/vnd.github+json'
@@ -275,16 +349,21 @@ const server = http.createServer(async (req, res) => {
           res.end(JSON.stringify({ error: `GitHub user "${username}" not found.` }));
           return;
         }
-        // Fallback if rate-limited
-        const fallbackUser = {
-          uid: `gh_${username.toLowerCase()}`,
-          displayName: username,
-          email: `${username}@users.noreply.github.com`,
-          photoURL: `https://github.com/${encodeURIComponent(username)}.png`,
-          provider: 'github'
+        const retryAfter = ghRes.headers.get('retry-after');
+        const rateLimited = ghRes.status === 403 || ghRes.status === 429;
+        const body = {
+          error: rateLimited
+            ? 'GitHub API rate limit reached. Please try again shortly.'
+            : 'GitHub API returned an unexpected error. Please try again shortly.'
         };
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ user: fallbackUser }));
+        if (rateLimited) body.upstreamStatus = ghRes.status;
+        if (retryAfter) body.retryAfter = retryAfter.slice(0, 32);
+        res.writeHead(502, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          ...(retryAfter ? { 'Retry-After': retryAfter.slice(0, 32) } : {})
+        });
+        res.end(JSON.stringify(body));
         return;
       }
 
@@ -298,17 +377,14 @@ const server = http.createServer(async (req, res) => {
       });
 
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ user: authUser }));
+      res.end(JSON.stringify({ user: attachSyncFields(authUser, { unverified: true }) }));
     } catch (err) {
-      const fallbackUser = {
-        uid: `gh_${username.toLowerCase()}`,
-        displayName: username,
-        email: `${username}@users.noreply.github.com`,
-        photoURL: `https://github.com/${encodeURIComponent(username)}.png`,
-        provider: 'github'
-      };
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ user: fallbackUser }));
+      console.warn('GitHub profile lookup failed:', err?.name || 'network error');
+      res.writeHead(502, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store'
+      });
+      res.end(JSON.stringify({ error: 'Could not reach the GitHub API. Please try again shortly.' }));
     }
     return;
   }
@@ -345,7 +421,7 @@ const server = http.createServer(async (req, res) => {
       });
 
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ user: authUser }));
+      res.end(JSON.stringify({ user: attachSyncFields(authUser, { unverified: true }) }));
     } catch (err) {
       res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ error: err.message }));
@@ -383,7 +459,8 @@ const server = http.createServer(async (req, res) => {
   <div class="card">
     <svg viewBox="0 0 24 24"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/></svg>
     <h2>Sign in with GitHub</h2>
-    <p>Enter your GitHub username to link your GitHub profile and sync your Solitaire stats & crowns.</p>
+    <p>Enter your GitHub username to link your GitHub profile and sync your Solitaire stats &amp; crowns.</p>
+    <p style="color:#d29922;border:1px solid rgba(210,153,34,0.4);background:rgba(210,153,34,0.12);border-radius:8px;padding:8px 10px;">⚠️ Unverified instant profile — this looks up a public GitHub profile without OAuth proof of ownership. Anyone who knows a username can appear as that user. For verified sign-in, configure a GitHub OAuth app on the server.</p>
     <div id="err" class="err"></div>
     <form id="f">
       <label for="u">GitHub Username</label>
@@ -428,7 +505,7 @@ const server = http.createServer(async (req, res) => {
 
     const origin = getBaseOrigin(req);
     const redirectUri = `${origin}/api/auth/github/callback`;
-    const githubAuthUrl = `https://github.com/login/oauth/authorize?client_id=${process.env.GITHUB_CLIENT_ID}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=read:user,user:email`;
+    const githubAuthUrl = `https://github.com/login/oauth/authorize?client_id=${encodeURIComponent(process.env.GITHUB_CLIENT_ID)}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=read:user,user:email`;
     res.writeHead(302, { Location: githubAuthUrl });
     res.end();
     return;
@@ -523,6 +600,7 @@ const server = http.createServer(async (req, res) => {
     </svg>
     <h2>Sign in with Google</h2>
     <p>Continue to MobilityWare Solitaire Cloud Sync</p>
+    <p style="color:#b06000;border:1px solid rgba(176,96,0,0.35);background:rgba(251,188,4,0.10);border-radius:8px;padding:8px 10px;">⚠️ Unverified instant profile — this does not verify control of the email via Google OAuth. Anyone can type any address. For verified sign-in, configure a Google OAuth app on the server.</p>
     <div id="err" class="err"></div>
     <form id="f">
       <label for="email">Google Email</label>
@@ -633,12 +711,22 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 9. API Route: Cloud Stats Synchronization
+  // Non-guest uids require a per-user sync token (Authorization: Bearer …
+  // or X-Sync-Token) derived as HMAC-SHA256(uid) under SOLITAIRE_SYNC_SECRET
+  // / SOLITAIRE_ADMIN_TOKEN. Cross-uid tokens are rejected (403); a missing
+  // token is 401. Guest uids remain unauthenticated for backward compat.
   if (pathname === '/api/cloud/sync') {
     if (req.method === 'GET') {
       const uid = parsedUrl.searchParams.get('uid');
       if (!uid) {
         res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: 'Missing uid' }));
+        return;
+      }
+      const auth = authorizeCloudSync(req, uid, parsedUrl);
+      if (!auth.ok) {
+        res.writeHead(auth.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ error: auth.error }));
         return;
       }
       const saves = readCloudSaves();
@@ -658,6 +746,12 @@ const server = http.createServer(async (req, res) => {
           res.end(JSON.stringify({ error: 'Missing uid or stats' }));
           return;
         }
+        const auth = authorizeCloudSync(req, data.uid, parsedUrl);
+        if (!auth.ok) {
+          res.writeHead(auth.status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify({ error: auth.error }));
+          return;
+        }
         const saves = readCloudSaves();
         saves[data.uid] = {
           ...data.stats,
@@ -668,8 +762,8 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ success: true, stats: saves[data.uid] }));
       } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ error: err.message }));
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ error: 'Invalid request body.' }));
       }
       return;
     }

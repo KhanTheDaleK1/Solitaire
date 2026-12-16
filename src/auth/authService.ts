@@ -80,7 +80,14 @@ export class AuthService {
     }
     const provider = user.provider === 'google' ? 'google' : user.provider === 'guest' ? 'guest' : 'github';
     const uid = typeof user.uid === 'string' && user.uid.trim() ? user.uid.trim().slice(0, 128) : `${provider}_user`;
-    return { uid, displayName, email, photoURL, provider };
+    const syncToken = typeof user.syncToken === 'string' && user.syncToken.trim() ? user.syncToken.trim().slice(0, 256) : undefined;
+    const unverified = user.unverified === true;
+    return { uid, displayName, email, photoURL, provider, ...(syncToken ? { syncToken } : {}), ...(unverified ? { unverified } : {}) };
+  }
+
+  /** Instant-profile (unverified) sign-in: no OAuth proof of ownership was checked. */
+  public isUnverifiedUser(user: AuthUser | null): boolean {
+    return Boolean(user?.unverified);
   }
 
   private initFirebase(): void {
@@ -281,51 +288,45 @@ export class AuthService {
     const trimmed = username.trim().replace(/^@/, '');
     if (!trimmed) throw new Error('Please enter a GitHub username.');
 
+    let serverError = '';
     try {
       const res = await fetch(`/api/auth/github/profile?username=${encodeURIComponent(trimmed)}`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.user) {
-          this.currentUser = this.sanitizeAuthUser(data.user);
-          this.saveAuthUser(this.currentUser);
-          this.notifySubscribers();
-          return this.currentUser!;
-        }
-      }
-    } catch {
-      // Offline or direct fallback
-    }
-
-    // Direct GitHub public API fallback from browser
-    try {
-      const ghRes = await fetch(`https://api.github.com/users/${encodeURIComponent(trimmed)}`);
-      if (ghRes.ok) {
-        const ghUser = await ghRes.json();
-        this.currentUser = {
-          uid: `gh_${ghUser.id || ghUser.login.toLowerCase()}`,
-          displayName: ghUser.name || ghUser.login,
-          email: ghUser.email || `${ghUser.login}@users.noreply.github.com`,
-          photoURL: ghUser.avatar_url || `https://github.com/${encodeURIComponent(ghUser.login)}.png`,
-          provider: 'github'
-        };
+      const data = await res.json().catch(() => ({} as Record<string, unknown>));
+      if (res.ok && data.user) {
+        this.currentUser = this.sanitizeAuthUser({ ...(data.user as Record<string, unknown>), unverified: true });
         this.saveAuthUser(this.currentUser);
         this.notifySubscribers();
-        return this.currentUser;
+        return this.currentUser!;
       }
+      if (typeof data.error === 'string' && data.error) serverError = data.error;
     } catch {
-      // Ignore network error
+      serverError = 'Could not reach the sign-in server.';
     }
+    if (serverError) throw new Error(serverError);
 
-    this.currentUser = {
-      uid: `gh_${trimmed.toLowerCase()}`,
-      displayName: trimmed,
-      email: `${trimmed}@users.noreply.github.com`,
-      photoURL: `https://github.com/${encodeURIComponent(trimmed)}.png`,
-      provider: 'github'
-    };
-    this.saveAuthUser(this.currentUser);
-    this.notifySubscribers();
-    return this.currentUser;
+    // Direct GitHub public API fallback from browser (still unverified)
+    let ghRes: Response | null = null;
+    try {
+      ghRes = await fetch(`https://api.github.com/users/${encodeURIComponent(trimmed)}`);
+    } catch {
+      throw new Error('Could not reach GitHub. Please check your connection and try again.');
+    }
+    if (ghRes?.ok) {
+      const ghUser = await ghRes.json();
+      this.currentUser = {
+        uid: `gh_${ghUser.id || ghUser.login.toLowerCase()}`,
+        displayName: ghUser.name || ghUser.login,
+        email: ghUser.email || `${ghUser.login}@users.noreply.github.com`,
+        photoURL: ghUser.avatar_url || `https://github.com/${encodeURIComponent(ghUser.login)}.png`,
+        provider: 'github',
+        unverified: true
+      };
+      this.saveAuthUser(this.currentUser);
+      this.notifySubscribers();
+      return this.currentUser;
+    }
+    if (ghRes?.status === 404) throw new Error(`GitHub user "${trimmed}" not found.`);
+    throw new Error('GitHub API returned an unexpected error. Please try again shortly.');
   }
 
   public async signInWithGoogleProfile(email: string, name?: string): Promise<AuthUser> {
@@ -334,32 +335,35 @@ export class AuthService {
       throw new Error('Please enter a valid Google email address.');
     }
 
+    let serverError = '';
     try {
       const res = await fetch('/api/auth/google/profile', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: cleanEmail, name: name?.trim() || '' })
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.user) {
-          this.currentUser = this.sanitizeAuthUser(data.user);
-          this.saveAuthUser(this.currentUser);
-          this.notifySubscribers();
-          return this.currentUser!;
-        }
+      const data = await res.json().catch(() => ({} as Record<string, unknown>));
+      if (res.ok && data.user) {
+        this.currentUser = this.sanitizeAuthUser({ ...(data.user as Record<string, unknown>), unverified: true });
+        this.saveAuthUser(this.currentUser);
+        this.notifySubscribers();
+        return this.currentUser!;
       }
+      if (typeof data.error === 'string' && data.error) serverError = data.error;
     } catch {
-      // Offline fallback
+      serverError = 'Could not reach the sign-in server.';
     }
+    if (serverError) throw new Error(serverError);
 
+    // Offline fallback (still unverified — no Google OAuth proof was checked)
     const displayName = name?.trim() || cleanEmail.split('@')[0];
     this.currentUser = {
       uid: `google_${cleanEmail.replace(/[^a-z0-9]/g, '_')}`,
       displayName,
       email: cleanEmail,
       photoURL: `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=4285F4&color=fff&bold=true`,
-      provider: 'google'
+      provider: 'google',
+      unverified: true
     };
     this.saveAuthUser(this.currentUser);
     this.notifySubscribers();

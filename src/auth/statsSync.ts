@@ -241,7 +241,9 @@ export class StatsManager {
   public async syncWithCloud(user: AuthUser | null): Promise<UserStats> {
     if (!user?.uid) return this.getStats();
     try {
-      const res = await fetch(`/api/cloud/sync?uid=${encodeURIComponent(user.uid)}`);
+      const res = await fetch(`/api/cloud/sync?uid=${encodeURIComponent(user.uid)}`, {
+        headers: user.syncToken ? { Authorization: `Bearer ${user.syncToken}` } : undefined
+      });
       if (res.ok) {
         const data = await res.json();
         if (data.stats && typeof data.stats.gamesPlayed === 'number') {
@@ -272,9 +274,13 @@ export class StatsManager {
   }
 
   private async pushCloudStats(user: AuthUser): Promise<void> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (user.syncToken) {
+      headers.Authorization = `Bearer ${user.syncToken}`;
+    }
     await fetch('/api/cloud/sync', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         uid: user.uid,
         user: {
