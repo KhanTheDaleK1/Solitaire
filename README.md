@@ -1,6 +1,6 @@
 # Solitaire | MobilityWare Klondike PWA
 
-A fast, touch-optimized, offline-capable **MobilityWare-style Klondike Solitaire** clone built as a Progressive Web Application (PWA), live at [solitaire.beechem.dev](https://solitaire.beechem.dev) (alias: [solitare.beechem.dev](https://solitare.beechem.dev)). Features 3D card flip animations, realistic card foley & ascending foundation chimes, Winning Deals, Daily Challenges, monthly Jigsaw Puzzle events, Rank progression, customizable card decks/backs/backgrounds, and Google & GitHub sign-in with cloud stats sync.
+A fast, touch-optimized, offline-capable **MobilityWare-style Klondike Solitaire** clone built as a Progressive Web Application (PWA). Features 3D card flip animations, realistic card foley & ascending foundation chimes, Winning Deals, Daily Challenges, monthly Jigsaw Puzzle events, Rank progression, customizable card decks/backs/backgrounds, and Google & GitHub sign-in with cloud stats sync.
 
 ![Solitaire PWA Icon](/public/icons/icon-192.png)
 
@@ -134,7 +134,7 @@ Stats are stored locally (`localStorage`, key `solitaire_stats_v1`) and merged w
 
 - **PWA**: `public/manifest.webmanifest` (standalone display, 192/512 icons) + `public/sw.js` service worker precache for offline play. The production server serves `index.html`, the manifest, and `sw.js` with revalidation-friendly cache headers and long-lived immutable caching for hashed assets.
 - **Docker**: Multi-stage `Dockerfile` (Node 22 Alpine) builds the app, then runs `server.js` plus nginx (self-contained, non-root config in `nginx-main.conf`) on port 80, proxying `/api/` to `127.0.0.1:3333`. `docker-compose.yml` publishes `8085:80`, mounts a `solitaire-data` volume at `/app/data` (cloud saves), and runs read-only. `.dockerignore` excludes `.env`, `node_modules`, `dist`, `data/`, and `Images/` from images.
-- **Bare metal**: `nginx.conf` is a standalone nginx config serving the built `dist/` and proxying `/api` to `:3333` for hosts `solitaire.beechem.dev` / `solitare.beechem.dev`.
+- **Bare metal**: `nginx.conf` is a standalone nginx config serving the built `dist/` and proxying `/api` to `:3333`.
 
 ---
 
@@ -192,4 +192,4 @@ Stats are stored locally (`localStorage`, key `solitaire_stats_v1`) and merged w
 
 ## License
 
-MIT © [Evan Beechem](https://beechem.dev)
+MIT © [Evan Beechem](https://github.com/KhanTheDaleK1)
