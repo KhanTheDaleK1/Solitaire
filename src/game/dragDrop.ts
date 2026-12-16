@@ -58,6 +58,44 @@ export class DragDropManager {
   public registerCard(cardEl: HTMLElement, card: Card, from: PileLocation): void {
     if (!card.faceUp) return;
 
+    const rankLabel = card.rank === 1 ? 'Ace' : card.rank === 11 ? 'Jack' : card.rank === 12 ? 'Queen' : card.rank === 13 ? 'King' : String(card.rank);
+    const pileLabel = from.type === 'waste' ? 'waste pile' : from.type === 'foundation' ? 'foundation' : `tableau column ${from.index + 1}`;
+    cardEl.tabIndex = 0;
+    cardEl.setAttribute('role', 'button');
+    cardEl.setAttribute('aria-label', `${rankLabel} of ${card.suit}, ${pileLabel}. Press Enter to auto-move.`);
+    cardEl.title = `${rankLabel} of ${card.suit} — double-click or press Enter to auto-move`;
+
+    const activateAutoMove = () => {
+      if (this.disabled) return;
+      const moved = this.engine.tryAutoMove(card, from);
+      if (moved) {
+        const last = this.engine.state.history[this.engine.state.history.length - 1];
+        if (last && last.to.type === 'foundation') {
+          this.sound.playFoundationPlaced(card.rank);
+        } else if (last && last.cardFlipped) {
+          this.sound.playCardFlip();
+        } else {
+          this.sound.playCardPlace();
+        }
+      } else {
+        this.sound.playInvalid();
+        this.shakeRejectedCards([cardEl]);
+      }
+    };
+
+    cardEl.addEventListener('dblclick', (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      activateAutoMove();
+    });
+
+    cardEl.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      e.stopPropagation();
+      activateAutoMove();
+    });
+
     cardEl.addEventListener('pointerdown', (e: PointerEvent) => {
       // Primary button or touch only; ignore if disabled or another pointer is already active
       if (this.disabled || this.isPointerDown || e.button !== 0) return;

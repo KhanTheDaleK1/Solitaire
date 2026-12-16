@@ -131,6 +131,92 @@ class SolitaireApp {
     });
   }
 
+  private doUndo(): void {
+    this.stopAutoFinish();
+    if (this.engine.undo()) {
+      this.sound.playCardFlip();
+    } else {
+      this.sound.playInvalid();
+    }
+  }
+
+  private doRedo(): void {
+    this.stopAutoFinish();
+    if (this.engine.redo()) {
+      this.sound.playCardPlace();
+    } else {
+      this.sound.playInvalid();
+    }
+  }
+
+  private doHint(): void {
+    const hint = this.engine.getHint();
+    if (hint) {
+      this.sound.playCardPlace();
+      this.highlightHint(hint);
+    } else {
+      this.sound.playInvalid();
+      if (this.engine.state.stock.length > 0 || this.engine.state.waste.length > 0) {
+        this.stockPileEl.classList.add('hint-glow');
+        setTimeout(() => this.stockPileEl.classList.remove('hint-glow'), 1200);
+      }
+    }
+  }
+
+  private syncUndoRedoButtons(): void {
+    const undoBtn = document.getElementById('btn-undo') as HTMLButtonElement | null;
+    const redoBtn = document.getElementById('btn-redo') as HTMLButtonElement | null;
+    if (undoBtn) {
+      undoBtn.disabled = !this.engine.canUndo();
+      undoBtn.classList.toggle('toolbar-btn-disabled', undoBtn.disabled);
+      undoBtn.setAttribute('aria-disabled', String(undoBtn.disabled));
+    }
+    if (redoBtn) {
+      redoBtn.disabled = !this.engine.canRedo();
+      redoBtn.classList.toggle('toolbar-btn-disabled', redoBtn.disabled);
+      redoBtn.setAttribute('aria-disabled', String(redoBtn.disabled));
+    }
+  }
+
+  private isModalOpen(): boolean {
+    return !this.modalContainer.classList.contains('hidden');
+  }
+
+  private initKeyboardShortcuts(): void {
+    document.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.isComposing || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (this.isModalOpen()) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      if (mod && key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        this.doUndo();
+        return;
+      }
+      if ((mod && key === 'y') || (mod && e.shiftKey && key === 'z')) {
+        e.preventDefault();
+        this.doRedo();
+        return;
+      }
+      if (!mod && key === 'h') {
+        e.preventDefault();
+        this.doHint();
+      }
+    });
+
+    this.stockPileEl.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (this.isModalOpen() || this.isAutoFinishing) return;
+      e.preventDefault();
+      this.stockPileEl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+  }
+
   private get allModals(): HTMLElement[] {
     return [
       this.playMenuModal,
@@ -204,28 +290,10 @@ class SolitaireApp {
       this.startDailyChallenge(formatDate());
     });
 
-    document.getElementById('btn-undo')?.addEventListener('click', () => {
-      this.stopAutoFinish();
-      if (this.engine.undo()) {
-        this.sound.playCardFlip();
-      } else {
-        this.sound.playInvalid();
-      }
-    });
-
-    document.getElementById('btn-hint')?.addEventListener('click', () => {
-      const hint = this.engine.getHint();
-      if (hint) {
-        this.sound.playCardPlace();
-        this.highlightHint(hint);
-      } else {
-        this.sound.playInvalid();
-        if (this.engine.state.stock.length > 0 || this.engine.state.waste.length > 0) {
-          this.stockPileEl.classList.add('hint-glow');
-          setTimeout(() => this.stockPileEl.classList.remove('hint-glow'), 1200);
-        }
-      }
-    });
+    document.getElementById('btn-undo')?.addEventListener('click', () => this.doUndo());
+    document.getElementById('btn-redo')?.addEventListener('click', () => this.doRedo());
+    document.getElementById('btn-hint')?.addEventListener('click', () => this.doHint());
+    this.initKeyboardShortcuts();
 
     this.autoFinishBtn.addEventListener('click', () => {
       this.startAutoFinish();
@@ -766,6 +834,7 @@ class SolitaireApp {
     }
     this.movesEl.textContent = state.moves.toString();
     this.updateTimeDisplay();
+    this.syncUndoRedoButtons();
 
     // Check if there is a fresh animation action to play
     const action = state.lastAction;
@@ -922,7 +991,7 @@ class SolitaireApp {
     // 5. Auto-Complete when stock stack is empty and all cards have been flipped
     if (this.engine.canAutoFinish()) {
       this.autoFinishBtn.classList.remove('hidden');
-      if (!this.isAutoFinishing && !this.autoFinishInterval && !this.autoFinishTimeout && action?.type !== 'undo') {
+      if (!this.isAutoFinishing && !this.autoFinishInterval && !this.autoFinishTimeout && action?.type !== 'undo' && action?.type !== 'redo') {
         const delayMs = flippedSet.size > 0 ? 230 : 120;
         this.autoFinishTimeout = window.setTimeout(() => {
           this.autoFinishTimeout = null;
@@ -967,22 +1036,34 @@ class SolitaireApp {
     };
   }
 
-  private highlightHint(hint: { from: { type: string; index: number }; to: { type: string; index: number } }): void {
-    let fromEl: HTMLElement | null = null;
+  private highlightHint(hint: { cards: Array<{ id: string }>; from: { type: string; index: number }; to: { type: string; index: number } }): void {
+    let fromPileEl: HTMLElement | null = null;
     let toEl: HTMLElement | null = null;
 
-    if (hint.from.type === 'waste') fromEl = this.wastePileEl.querySelector('.card:last-child');
-    if (hint.from.type === 'tableau') fromEl = this.tableauEls[hint.from.index].querySelector('.card:last-child');
-    if (hint.to.type === 'foundation') toEl = this.foundationEls[hint.to.index];
-    if (hint.to.type === 'tableau') toEl = this.tableauEls[hint.to.index];
+    if (hint.from.type === 'waste') fromPileEl = this.wastePileEl;
+    if (hint.from.type === 'tableau') fromPileEl = this.tableauEls[hint.from.index] ?? null;
+    if (hint.to.type === 'foundation') toEl = this.foundationEls[hint.to.index] ?? null;
+    if (hint.to.type === 'tableau') toEl = this.tableauEls[hint.to.index] ?? null;
 
-    if (fromEl) fromEl.style.filter = 'drop-shadow(0 0 12px #f59e0b) brightness(1.2)';
-    if (toEl) toEl.style.filter = 'drop-shadow(0 0 12px #10b981) brightness(1.2)';
+    const highlighted: HTMLElement[] = [];
+    const firstCardId = hint.cards[0]?.id;
+    if (fromPileEl && firstCardId) {
+      const allCards = Array.from(fromPileEl.querySelectorAll<HTMLElement>('.card'));
+      const startIdx = allCards.findIndex(el => el.dataset.id === firstCardId);
+      const targets = startIdx >= 0 ? allCards.slice(startIdx) : allCards.slice(-1);
+      targets.forEach(el => {
+        el.classList.add('hint-source');
+        highlighted.push(el);
+      });
+    }
+    if (toEl) {
+      toEl.classList.add('hint-dest');
+      highlighted.push(toEl);
+    }
 
     setTimeout(() => {
-      if (fromEl) fromEl.style.filter = '';
-      if (toEl) toEl.style.filter = '';
-    }, 1200);
+      highlighted.forEach(el => el.classList.remove('hint-source', 'hint-dest'));
+    }, 1600);
   }
 
   private stopAutoFinish(): void {

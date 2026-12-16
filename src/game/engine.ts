@@ -22,6 +22,21 @@ export class SolitaireEngine {
     }
   }
 
+  // Record a freshly performed move. Any new move invalidates the redo future.
+  // Redo re-application calls applyMoveForward() directly and must NOT use this.
+  private recordMove(move: CardMove): void {
+    this.state.history.push(move);
+    this.state.redoStack.length = 0;
+  }
+
+  public canUndo(): boolean {
+    return this.state.history.length > 0;
+  }
+
+  public canRedo(): boolean {
+    return this.state.redoStack.length > 0;
+  }
+
   public createNewGame(
     drawMode: DrawMode = this.state?.drawMode || 1,
     isDailyChallenge: boolean = false,
@@ -50,6 +65,7 @@ export class SolitaireEngine {
       foundations: deal.foundations,
       tableau: deal.tableau,
       history: [],
+      redoStack: [],
       score: scoringMode === 'vegas' ? -52 : 0,
       moves: 0,
       startTime: null,
@@ -92,6 +108,7 @@ export class SolitaireEngine {
       foundations: [[], [], [], []],
       tableau,
       history: [],
+      redoStack: [],
       score: this.state.scoringMode === 'vegas' ? -52 : 0,
       moves: 0,
       startTime: null,
@@ -161,7 +178,7 @@ export class SolitaireEngine {
       }
       this.state.stockPasses++;
       this.state.moves++;
-      this.state.history.push(move);
+      this.recordMove(move);
       this.state.lastAction = {
         type: 'recycle',
         flippedCardIds: [],
@@ -183,7 +200,7 @@ export class SolitaireEngine {
     this.state.waste.push(...drawn);
     this.state.moves++;
 
-    this.state.history.push({
+    this.recordMove({
       cards: drawn,
       from: { type: 'stock', index: 0 },
       to: { type: 'waste', index: 0 },
@@ -366,7 +383,7 @@ export class SolitaireEngine {
     }
     this.state.moves++;
 
-    this.state.history.push({
+    this.recordMove({
       cards,
       from,
       to,
@@ -443,6 +460,142 @@ export class SolitaireEngine {
     return false;
   }
 
+  // Re-apply a previously undone move (used by redo). Does not touch history;
+  // the caller (redo) pushes the move back onto history itself.
+  private applyMoveForward(move: CardMove): boolean {
+    if (move.stockRecycled) {
+      // Mirror of drawCards() recycle: waste reversed back into stock, face-down.
+      if (this.state.stock.length > 0 || this.state.waste.length === 0) return false;
+      this.state.stock = [...this.state.waste].reverse().map(c => {
+        c.faceUp = false;
+        return c;
+      });
+      this.state.waste = [];
+      if (this.state.scoringMode === 'standard') {
+        this.state.score = Math.max(0, this.state.score + move.scoreChange);
+      } else {
+        this.state.score += move.scoreChange;
+      }
+      this.state.stockPasses++;
+      this.state.lastAction = {
+        type: 'recycle',
+        flippedCardIds: [],
+        movedCardIds: this.state.stock.map(c => c.id),
+        timestamp: Date.now()
+      };
+      return true;
+    }
+
+    if (move.from.type === 'stock' && move.to.type === 'waste') {
+      // Mirror of drawCards(): pop from stock, face-up onto waste.
+      const cards: Card[] = [];
+      for (let i = 0; i < move.cards.length; i++) {
+        const c = this.state.stock.pop();
+        if (!c) return false;
+        c.faceUp = true;
+        cards.push(c);
+      }
+      this.state.waste.push(...cards);
+      this.state.lastAction = {
+        type: 'draw',
+        flippedCardIds: cards.map(c => c.id),
+        movedCardIds: cards.map(c => c.id),
+        targetPile: { type: 'waste', index: 0 },
+        timestamp: Date.now()
+      };
+      return true;
+    }
+
+    // Ordinary card move (incl. auto-finish extraction moves recorded with
+    // wasteIndex/tableauRowIndex for deeper cards).
+    const cards = move.cards;
+
+    // Remove from source
+    if (move.from.type === 'waste') {
+      if (move.wasteIndex !== undefined) {
+        if (move.wasteIndex < 0 || move.wasteIndex >= this.state.waste.length) return false;
+        if (this.state.waste[move.wasteIndex]?.id !== cards[0]?.id) return false;
+        this.state.waste.splice(move.wasteIndex, 1);
+      } else {
+        const top = this.state.waste[this.state.waste.length - 1];
+        if (!top || top.id !== cards[0]?.id) return false;
+        this.state.waste.pop();
+      }
+    } else if (move.from.type === 'tableau') {
+      const sourceCol = this.state.tableau[move.from.index];
+      if (!sourceCol) return false;
+      if (move.tableauRowIndex !== undefined) {
+        if (move.tableauRowIndex < 0 || move.tableauRowIndex >= sourceCol.length) return false;
+        if (sourceCol[move.tableauRowIndex]?.id !== cards[0]?.id) return false;
+        sourceCol.splice(move.tableauRowIndex, 1);
+      } else {
+        const startIdx = sourceCol.length - cards.length;
+        if (startIdx < 0) return false;
+        for (let i = 0; i < cards.length; i++) {
+          if (sourceCol[startIdx + i]?.id !== cards[i]!.id) return false;
+        }
+        sourceCol.splice(startIdx, cards.length);
+      }
+      // Re-flip the card that was revealed by the original move, if any.
+      if (move.cardFlipped && move.flippedCardId) {
+        const revealed = sourceCol[sourceCol.length - 1];
+        if (revealed && revealed.id === move.flippedCardId) {
+          revealed.faceUp = true;
+        } else {
+          const byId = sourceCol.find(c => c.id === move.flippedCardId);
+          if (byId) byId.faceUp = true;
+        }
+      }
+    } else if (move.from.type === 'foundation') {
+      const pile = this.state.foundations[move.from.index];
+      if (!pile || pile.length === 0 || pile[pile.length - 1]?.id !== cards[0]?.id) return false;
+      pile.pop();
+    } else {
+      return false;
+    }
+
+    // Add to destination
+    if (move.to.type === 'foundation') {
+      this.state.foundations[move.to.index].push(...cards);
+    } else if (move.to.type === 'tableau') {
+      this.state.tableau[move.to.index].push(...cards);
+    }
+
+    if (this.state.scoringMode === 'standard') {
+      this.state.score = Math.max(0, this.state.score + move.scoreChange);
+    } else {
+      this.state.score += move.scoreChange;
+    }
+    this.state.lastAction = {
+      type: 'move',
+      flippedCardIds: move.cardFlipped && move.flippedCardId ? [move.flippedCardId] : [],
+      movedCardIds: cards.map(c => c.id),
+      targetPile: move.to,
+      timestamp: Date.now()
+    };
+    return true;
+  }
+
+  // Redo the most recently undone move
+  public redo(): boolean {
+    if (this.state.redoStack.length === 0) return false;
+    const move = this.state.redoStack[this.state.redoStack.length - 1]!;
+    if (!this.applyMoveForward(move)) return false;
+    this.state.redoStack.pop();
+    this.state.history.push(move);
+    this.state.moves++;
+    this.state.lastAction = {
+      type: 'redo',
+      flippedCardIds: move.cardFlipped && move.flippedCardId ? [move.flippedCardId] : [],
+      movedCardIds: move.cards.map(c => c.id),
+      targetPile: move.to,
+      timestamp: Date.now()
+    };
+    this.checkWinCondition();
+    this.notify();
+    return true;
+  }
+
   // Undo the last move
   public undo(): boolean {
     if (this.state.history.length === 0) return false;
@@ -512,6 +665,7 @@ export class SolitaireEngine {
     }
     this.state.moves = Math.max(0, this.state.moves - 1);
     this.state.isWon = false;
+    this.state.redoStack.push(lastMove);
     this.state.lastAction = {
       type: 'undo',
       flippedCardIds: [],
@@ -522,77 +676,91 @@ export class SolitaireEngine {
     return true;
   }
 
-  // Hint solver: finds one high-value legal move
-  public getHint(): { cards: Card[]; from: PileLocation; to: PileLocation } | null {
-    // 1. Check waste to foundation
+  // Pure legal-move finder: returns every legal hint move in priority order
+  // (foundation moves, then face-down-revealing moves, then waste->tableau,
+  // then other tableau->tableau) without mutating state. getHint() is simply
+  // the first entry; callers may cycle or validate the full list in tests.
+  public findAllHints(): Array<{ cards: Card[]; from: PileLocation; to: PileLocation }> {
+    const hints: Array<{ cards: Card[]; from: PileLocation; to: PileLocation }> = [];
+    const seen = new Set<string>();
+    const add = (cards: Card[], from: PileLocation, to: PileLocation) => {
+      const key = `${from.type}:${from.index}>${to.type}:${to.index}:${cards.map(c => c.id).join(',')}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      hints.push({ cards: [...cards], from, to });
+    };
+
+    // 1. Waste -> foundation
     if (this.state.waste.length > 0) {
-      const topWaste = this.state.waste[this.state.waste.length - 1];
+      const topWaste = this.state.waste[this.state.waste.length - 1]!;
       const fIdx = this.findBestFoundationIndex(topWaste);
       if (fIdx !== -1) {
-        return { cards: [topWaste], from: { type: 'waste', index: 0 }, to: { type: 'foundation', index: fIdx } };
+        add([topWaste], { type: 'waste', index: 0 }, { type: 'foundation', index: fIdx });
       }
     }
 
-    // 2. Check tableau to foundation
+    // 2. Tableau top -> foundation
     for (let colIdx = 0; colIdx < 7; colIdx++) {
-      const col = this.state.tableau[colIdx];
-      if (col.length > 0) {
-        const topCard = col[col.length - 1];
-        if (topCard.faceUp) {
-          const fIdx = this.findBestFoundationIndex(topCard);
-          if (fIdx !== -1) {
-            return { cards: [topCard], from: { type: 'tableau', index: colIdx }, to: { type: 'foundation', index: fIdx } };
-          }
+      const col = this.state.tableau[colIdx]!;
+      const topCard = col[col.length - 1];
+      if (topCard && topCard.faceUp) {
+        const fIdx = this.findBestFoundationIndex(topCard);
+        if (fIdx !== -1) {
+          add([topCard], { type: 'tableau', index: colIdx }, { type: 'foundation', index: fIdx });
         }
       }
     }
 
-    // 3. Check tableau to tableau moves that reveal a face-down card
+    // 3. Tableau -> tableau moves that reveal a face-down card
     for (let srcCol = 0; srcCol < 7; srcCol++) {
-      const col = this.state.tableau[srcCol];
+      const col = this.state.tableau[srcCol]!;
       const firstFaceUpIdx = col.findIndex(c => c.faceUp);
       if (firstFaceUpIdx > 0) {
         const movingStack = col.slice(firstFaceUpIdx);
         for (let destCol = 0; destCol < 7; destCol++) {
           if (srcCol === destCol) continue;
           if (this.isValidTableauMove(movingStack, destCol)) {
-            return { cards: movingStack, from: { type: 'tableau', index: srcCol }, to: { type: 'tableau', index: destCol } };
+            add(movingStack, { type: 'tableau', index: srcCol }, { type: 'tableau', index: destCol });
           }
         }
       }
     }
 
-    // 4. Check waste to tableau
+    // 4. Waste -> tableau
     if (this.state.waste.length > 0) {
-      const topWaste = this.state.waste[this.state.waste.length - 1];
+      const topWaste = this.state.waste[this.state.waste.length - 1]!;
       for (let destCol = 0; destCol < 7; destCol++) {
         if (this.isValidTableauMove([topWaste], destCol)) {
-          return { cards: [topWaste], from: { type: 'waste', index: 0 }, to: { type: 'tableau', index: destCol } };
+          add([topWaste], { type: 'waste', index: 0 }, { type: 'tableau', index: destCol });
         }
       }
     }
 
-    // 5. Any other tableau to tableau move
+    // 5. Any other tableau -> tableau move (skip no-op King-from-bottom to empty)
     for (let srcCol = 0; srcCol < 7; srcCol++) {
-      const col = this.state.tableau[srcCol];
-      const faceUpCards = col.filter(c => c.faceUp);
-      if (faceUpCards.length > 0) {
-        for (let i = 0; i < faceUpCards.length; i++) {
-          const movingStack = faceUpCards.slice(i);
-          if (movingStack[0].rank === 13 && col.findIndex(c => c.id === movingStack[0].id) === 0) {
-            continue;
-          }
-          for (let destCol = 0; destCol < 7; destCol++) {
-            if (srcCol === destCol) continue;
-            if (this.isValidTableauMove(movingStack, destCol)) {
-              return { cards: movingStack, from: { type: 'tableau', index: srcCol }, to: { type: 'tableau', index: destCol } };
-            }
+      const col = this.state.tableau[srcCol]!;
+      const firstFaceUpIdx = col.findIndex(c => c.faceUp);
+      if (firstFaceUpIdx === -1) continue;
+      for (let i = firstFaceUpIdx; i < col.length; i++) {
+        const movingStack = col.slice(i);
+        if (movingStack[0]?.rank === 13 && i === 0) continue;
+        for (let destCol = 0; destCol < 7; destCol++) {
+          if (srcCol === destCol) continue;
+          if (movingStack[0]?.rank === 13 && this.state.tableau[destCol]!.length === 0 && i === 0) continue;
+          if (this.isValidTableauMove(movingStack, destCol)) {
+            add(movingStack, { type: 'tableau', index: srcCol }, { type: 'tableau', index: destCol });
           }
         }
       }
     }
 
-    return null;
+    return hints;
+  }
+
+  // Hint solver: finds one high-value legal move (first of findAllHints()).
+  // Never mutates state and never auto-plays the move.
+  public getHint(): { cards: Card[]; from: PileLocation; to: PileLocation } | null {
+    return this.findAllHints()[0] ?? null;
   }
 
   // Check if auto-finish is available (stock stack is empty and all tableau cards have been flipped face-up)
@@ -794,7 +962,7 @@ export class SolitaireEngine {
       this.state.score += scoreChange;
     }
     this.state.moves++;
-    this.state.history.push({
+    this.recordMove({
       cards: [removedCard],
       from: chosen.from,
       to: { type: 'foundation', index: chosen.foundationIdx },

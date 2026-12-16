@@ -33,7 +33,7 @@ export type DrawMode = 1 | 3;
 export type ScoringMode = 'standard' | 'vegas';
 
 export interface LastActionAnimation {
-  type: 'deal' | 'draw' | 'recycle' | 'move' | 'undo';
+  type: 'deal' | 'draw' | 'recycle' | 'move' | 'undo' | 'redo';
   flippedCardIds: string[];
   movedCardIds: string[];
   targetPile?: PileLocation;
@@ -46,6 +46,7 @@ export interface GameState {
   foundations: Card[][]; // 4 suit foundations: [spades, hearts, clubs, diamonds]
   tableau: Card[][];     // 7 tableau columns
   history: CardMove[];
+  redoStack: CardMove[]; // moves undone most recently last; cleared by any new move
   score: number;
   moves: number;
   startTime: number | null;

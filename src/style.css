@@ -729,6 +729,29 @@ body.left-handed .foundations-area {
   filter: drop-shadow(0 0 12px #fbbf24) brightness(1.25);
 }
 
+.card.hint-source {
+  filter: drop-shadow(0 0 12px #f59e0b) brightness(1.2);
+}
+
+.hint-dest {
+  filter: drop-shadow(0 0 12px #10b981) brightness(1.2);
+}
+
+.card:focus-visible,
+.pile:focus-visible,
+.toolbar-btn:focus-visible,
+button:focus-visible {
+  outline: 3px solid #fbbf24;
+  outline-offset: 2px;
+}
+
+.toolbar-btn:disabled,
+.toolbar-btn.toolbar-btn-disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
 /* Drag Layer */
 .drag-layer {
   position: fixed;

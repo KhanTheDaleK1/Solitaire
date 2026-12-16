@@ -164,6 +164,179 @@ describe('engine', () => {
     assert.deepEqual(allCards(e).map((c) => c.id).sort(), idsBefore);
   });
 
+  it('redo replays a draw and undo/redo stacks stay in sync', () => {
+    const e = new SolitaireEngine();
+    e.createNewGame(1, false, undefined, false, 'standard');
+    const stockBefore = e.state.stock.length;
+    assert.equal(e.canUndo(), false);
+    assert.equal(e.canRedo(), false);
+    assert.equal(e.redo(), false);
+    assert.equal(e.drawCards(), true);
+    assert.equal(e.state.waste.length, 1);
+    assert.equal(e.canUndo(), true);
+    assert.equal(e.undo(), true);
+    assert.equal(e.state.stock.length, stockBefore);
+    assert.equal(e.state.waste.length, 0);
+    assert.equal(e.canRedo(), true);
+    assert.equal(e.redo(), true);
+    assert.equal(e.state.stock.length, stockBefore - 1);
+    assert.equal(e.state.waste.length, 1);
+    assert.equal(e.state.waste[0]!.faceUp, true);
+    assert.equal(e.state.moves, 1);
+    assert.equal(e.canRedo(), false);
+    assert.equal(e.canUndo(), true);
+    assertFullDeck(e);
+    // Second undo/redo cycle still consistent
+    assert.equal(e.undo(), true);
+    assert.equal(e.redo(), true);
+    assertFullDeck(e);
+  });
+
+  it('a new move clears the redo stack', () => {
+    const e = new SolitaireEngine();
+    e.createNewGame(1, false, undefined, false, 'standard');
+    assert.equal(e.drawCards(), true);
+    assert.equal(e.undo(), true);
+    assert.equal(e.canRedo(), true);
+    assert.equal(e.drawCards(), true);
+    assert.equal(e.canRedo(), false);
+    assert.equal(e.redo(), false);
+    assertFullDeck(e);
+  });
+
+  it('redo replays a stock recycle', () => {
+    const e = new SolitaireEngine();
+    e.createNewGame(1, false, undefined, false, 'standard');
+    while (e.state.stock.length > 0) assert.equal(e.drawCards(), true);
+    assert.equal(e.drawCards(), true); // recycle
+    assert.equal(e.state.stock.length, 24);
+    assert.equal(e.undo(), true);
+    assert.equal(e.state.waste.length, 24);
+    assert.equal(e.state.stock.length, 0);
+    assert.equal(e.redo(), true);
+    assert.equal(e.state.stock.length, 24);
+    assert.equal(e.state.waste.length, 0);
+    assert.ok(e.state.stock.every((c) => !c.faceUp));
+    assertFullDeck(e);
+  });
+
+  it('redo restores a flipped tableau card and the moved stack', () => {
+    const e = new SolitaireEngine();
+    e.createNewGame(1, false, undefined, false, 'standard');
+    const deck = createDeck();
+    const byId = (id: string) => ({ ...deck.find((c) => c.id === id)!, faceUp: true });
+    e.state.tableau[0] = [{ ...deck.find((c) => c.id === 'spades-9')!, faceUp: false }, byId('hearts-8'), byId('clubs-7')];
+    e.state.tableau[1] = [byId('spades-9') === undefined ? byId('clubs-9') : byId('clubs-9')];
+    // hearts-8 (red) onto clubs-9? No: clubs is black but rank 9 != 8+1? 9 == 8+1 yes, black vs red ok.
+    const stack = [e.state.tableau[0][1]!, e.state.tableau[0][2]!];
+    assert.equal(e.moveCards(stack, { type: 'tableau', index: 0 }, { type: 'tableau', index: 1 }), true);
+    assert.equal(e.state.tableau[0][0]!.faceUp, true);
+    assert.equal(e.state.tableau[1].length, 3);
+    assert.equal(e.undo(), true);
+    assert.equal(e.state.tableau[0].length, 3);
+    assert.equal(e.state.tableau[0][0]!.faceUp, false);
+    assert.equal(e.state.tableau[1].length, 1);
+    assert.equal(e.redo(), true);
+    assert.equal(e.state.tableau[0].length, 1);
+    assert.equal(e.state.tableau[0][0]!.faceUp, true);
+    assert.deepEqual(e.state.tableau[1].map((c) => c.id), ['clubs-9', 'hearts-8', 'clubs-7']);
+  });
+
+  it('redo replays a waste-to-foundation move with score', () => {
+    const e = new SolitaireEngine();
+    e.createNewGame(1, false, undefined, false, 'standard');
+    const ace = { ...createDeck().find((c) => c.id === 'hearts-1')!, faceUp: true };
+    e.state.waste = [ace];
+    e.state.foundations = [[], [], [], []];
+    e.state.score = 0;
+    assert.equal(e.moveCards([ace], { type: 'waste', index: 0 }, { type: 'foundation', index: 1 }), true);
+    assert.equal(e.state.foundations[1]!.length, 1);
+    assert.equal(e.state.score, 10);
+    assert.equal(e.undo(), true);
+    assert.equal(e.state.waste.length, 1);
+    assert.equal(e.state.foundations[1]!.length, 0);
+    assert.equal(e.state.score, 0);
+    assert.equal(e.redo(), true);
+    assert.equal(e.state.waste.length, 0);
+    assert.equal(e.state.foundations[1]![0]!.id, 'hearts-1');
+    assert.equal(e.state.score, 10);
+  });
+
+  it('findAllHints is pure, legal, and getHint returns its first entry', () => {
+    const e = new SolitaireEngine();
+    e.createNewGame(1, false, undefined, false, 'standard');
+    const snapshot = () => JSON.stringify({
+      stock: e.state.stock.map((c) => c.id),
+      waste: e.state.waste.map((c) => c.id),
+      foundations: e.state.foundations.map((p) => p.map((c) => c.id)),
+      tableau: e.state.tableau.map((p) => p.map((c) => c.id)),
+      score: e.state.score,
+      moves: e.state.moves,
+      history: e.state.history.length,
+    });
+    const before = snapshot();
+    const hints = e.findAllHints();
+    const hint = e.getHint();
+    assert.equal(snapshot(), before);
+    if (hints.length === 0) {
+      assert.equal(hint, null);
+    } else {
+      assert.deepEqual(
+        { cards: hint!.cards.map((c) => c.id), from: hint!.from, to: hint!.to },
+        { cards: hints[0]!.cards.map((c) => c.id), from: hints[0]!.from, to: hints[0]!.to },
+      );
+    }
+    for (const h of hints) {
+      assert.ok(h.cards.length >= 1);
+      if (h.to.type === 'foundation') {
+        assert.equal(h.cards.length, 1);
+        assert.equal(e.isValidFoundationMove(h.cards[0]!, h.to.index), true);
+      } else if (h.to.type === 'tableau') {
+        assert.equal(e.isValidTableauMove(h.cards, h.to.index), true);
+      } else {
+        assert.fail(`unexpected hint destination ${h.to.type}`);
+      }
+    }
+  });
+
+  it('findAllHints returns empty when no legal move exists', () => {
+    const e = new SolitaireEngine();
+    e.createNewGame(1, false, undefined, false, 'standard');
+    const deck = createDeck();
+    e.state.stock = [];
+    e.state.waste = [];
+    e.state.foundations = [[], [], [], []];
+    e.state.tableau = deck.slice(0, 7).map((c) => [{ ...c, faceUp: false }]);
+    assert.deepEqual(e.findAllHints(), []);
+    assert.equal(e.getHint(), null);
+  });
+
+  it('tryAutoMove sends a top Ace to its foundation and undo/redo reverses it', () => {
+    const e = new SolitaireEngine();
+    e.createNewGame(1, false, undefined, false, 'standard');
+    const ace = { ...createDeck().find((c) => c.id === 'spades-1')!, faceUp: true };
+    e.state.tableau[0] = [ace];
+    e.state.foundations = [[], [], [], []];
+    assert.equal(e.tryAutoMove(ace, { type: 'tableau', index: 0 }), true);
+    assert.equal(e.state.foundations[0]![0]!.id, 'spades-1');
+    assert.equal(e.undo(), true);
+    assert.equal(e.state.tableau[0]![0]!.id, 'spades-1');
+    assert.equal(e.redo(), true);
+    assert.equal(e.state.foundations[0]![0]!.id, 'spades-1');
+  });
+
+  it('restartCurrentDeal clears undo and redo history', () => {
+    const e = new SolitaireEngine();
+    e.createNewGame(1, false, undefined, false, 'standard');
+    e.drawCards();
+    e.undo();
+    assert.equal(e.canRedo(), true);
+    e.restartCurrentDeal();
+    assert.equal(e.canUndo(), false);
+    assert.equal(e.canRedo(), false);
+    assert.equal(e.state.redoStack.length, 0);
+  });
+
   it('checkWinCondition is true only with 52 foundation cards', () => {
     const e = new SolitaireEngine();
     assert.equal(e.checkWinCondition(), false);

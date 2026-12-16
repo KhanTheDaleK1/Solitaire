@@ -144,7 +144,7 @@
         <section class="board-top">
           <!-- Stock & Waste Piles -->
           <div class="deck-area">
-            <div id="pile-stock" class="pile stock-pile" role="button" aria-label="Draw Stock">
+            <div id="pile-stock" class="pile stock-pile" role="button" tabindex="0" aria-label="Draw Stock" title="Draw Stock (Enter/Space)">
               <div class="card-placeholder stock-empty-slot">
                 <svg viewBox="0 0 24 24" class="slot-icon"><path fill="currentColor" d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
               </div>
@@ -196,13 +196,17 @@
           <svg viewBox="0 0 24 24" class="icon"><path fill="currentColor" d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 14l-5-5 1.41-1.41L11 13.17l6.59-6.59L19 8l-7 9z"/></svg>
           <span>Play</span>
         </button>
-        <button id="btn-hint" class="toolbar-btn" title="Show Hint">
+        <button id="btn-hint" class="toolbar-btn" title="Show Hint (H)" aria-label="Show Hint (H)">
           <svg viewBox="0 0 24 24" class="icon"><path fill="currentColor" d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7zm2.85 11.1l-.85.6V16h-4v-1.3l-.85-.6A5.006 5.006 0 0 1 7 9c0-2.76 2.24-5 5-5s5 2.24 5 5c0 1.63-.8 3.16-2.15 4.1z"/></svg>
           <span>Hint</span>
         </button>
-        <button id="btn-undo" class="toolbar-btn" title="Undo Move">
+        <button id="btn-undo" class="toolbar-btn" title="Undo Move (Ctrl+Z)" aria-label="Undo Move (Ctrl+Z)">
           <svg viewBox="0 0 24 24" class="icon"><path fill="currentColor" d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62c1.39-1.16 3.16-1.88 5.12-1.88 3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 11.03 17.15 8 12.5 8z"/></svg>
           <span>Undo</span>
+        </button>
+        <button id="btn-redo" class="toolbar-btn" title="Redo Move (Ctrl+Y)" aria-label="Redo Move (Ctrl+Y)">
+          <svg viewBox="0 0 24 24" class="icon"><path fill="currentColor" d="M11.5 8c2.65 0 5.05.99 6.9 2.6L22 7v9h-9l3.62-3.62c-1.39-1.16-3.16-1.88-5.12-1.88-3.54 0-6.55 2.31-7.6 5.5l-2.37-.78C2.59 11.03 6.92 8 11.5 8z" transform="scale(-1 1) translate(-24 0)"/></svg>
+          <span>Redo</span>
         </button>
         <button id="btn-auto-finish" class="toolbar-btn btn-highlight hidden" title="Auto Complete Hand">
           <svg viewBox="0 0 24 24" class="icon"><path fill="currentColor" d="m19 9 1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
