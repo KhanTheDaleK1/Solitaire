@@ -38,15 +38,27 @@ A fast, touch-optimized, offline-capable **MobilityWare Solitaire** clone built 
 # 1. Install dependencies
 npm install
 
-# 2. Build production bundle
+# 2. (Optional) Configure OAuth / admin token
+cp .env.example .env   # set SOLITAIRE_ADMIN_TOKEN (openssl rand -hex 32)
+
+# 3. Build production bundle
 npm run build
 
-# 3. Start production server (http://127.0.0.1:3333)
+# 4. Start production server (http://127.0.0.1:3333)
 npm start
 
-# Or run Vite dev server (http://localhost:3000)
+# Or run Vite dev server (http://localhost:3000, proxies /api to :3333)
 npm run dev
+
+# Run the test suite (engine + server API, node:test via tsx)
+npm test
+npm audit --audit-level=high
 ```
+
+> **Security note:** `POST /api/auth/configure` (which writes OAuth secrets to
+> `.env`) now requires the `X-Admin-Token` header matching
+> `SOLITAIRE_ADMIN_TOKEN` on the server. Unauthenticated calls return `401`.
+> Set `TRUST_PROXY=1` only behind a trusted reverse proxy.
 
 ---
 
@@ -62,9 +74,13 @@ npm run dev
 ├── server.js               # Production HTTP server, GitHub/Google OAuth & Cloud Sync API
 ├── tsconfig.json           # TypeScript configuration
 ├── vite.config.ts          # Vite configuration with /api proxy
-├── nginx.conf              # Nginx configuration
-├── Dockerfile              # Container multi-stage build
+├── nginx.conf              # Bare-metal Nginx config (static + /api proxy to :3333)
+├── nginx-main.conf         # Docker Nginx main config (self-contained, non-root)
+├── Dockerfile              # Container: Node API (server.js) + Nginx on :80
 ├── docker-compose.yml      # Docker compose configuration
+├── test/                   # node:test suites (engine.test.ts, server.test.ts)
+├── .dockerignore           # Excludes .env, node_modules, dist, data/, Images/ from images
+├── .github/workflows/ci.yml# CI: build + test + audit on Node 22
 ├── index.html              # PWA HTML shell, HUD & modals
 ├── public/
 │   ├── manifest.webmanifest# PWA manifest

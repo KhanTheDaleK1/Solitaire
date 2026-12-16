@@ -699,7 +699,7 @@
             <div class="auth-handle-card">
               <span class="auth-handle-title">Quick GitHub Account Sign-In</span>
               <div class="auth-handle-row">
-                <input type="text" id="input-github-username" class="auth-input" placeholder="GitHub username (e.g. KhanTheDaleK1)" value="KhanTheDaleK1" />
+                <input type="text" id="input-github-username" class="auth-input" placeholder="Your GitHub username" value="" />
                 <button id="btn-save-username" class="btn-primary auth-mini-btn">Sign In</button>
               </div>
             </div>
@@ -708,7 +708,7 @@
             <div class="auth-handle-card">
               <span class="auth-handle-title">Quick Google Account Sign-In</span>
               <div class="auth-handle-row">
-                <input type="email" id="input-google-email" class="auth-input" placeholder="Google email (e.g. evan.t.beechem@gmail.com)" value="evan.t.beechem@gmail.com" />
+                <input type="email" id="input-google-email" class="auth-input" placeholder="you@example.com" value="" />
                 <button id="btn-save-google" class="btn-primary auth-mini-btn">Sign In</button>
               </div>
             </div>
@@ -726,6 +726,7 @@
                   <span>GitHub Callback URL:</span>
                   <code id="setup-callback-url">https://solitaire.beechem.dev/api/auth/github/callback</code>
                 </div>
+                <input type="password" id="setup-admin-token" class="auth-input" placeholder="SOLITAIRE_ADMIN_TOKEN (required)" autocomplete="off" />
                 <input type="text" id="setup-client-id" class="auth-input" placeholder="GitHub Client ID" />
                 <input type="password" id="setup-client-secret" class="auth-input" placeholder="GitHub Client Secret" />
                 <div class="setup-field-hint">

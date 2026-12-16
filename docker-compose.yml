@@ -1,5 +1,5 @@
 services:
-  solitare:
+  solitaire:
     build:
       context: .
       dockerfile: Dockerfile
@@ -8,5 +8,20 @@ services:
     ports:
       - "8085:80"
     environment:
-      - VIRTUAL_HOST=solitare.beechem.dev
-      - LETSENCRYPT_HOST=solitare.beechem.dev
+      - VIRTUAL_HOST=${VIRTUAL_HOST:-solitaire.beechem.dev}
+      - LETSENCRYPT_HOST=${LETSENCRYPT_HOST:-solitaire.beechem.dev}
+      - TRUST_PROXY=1
+      - SOLITAIRE_ADMIN_TOKEN=${SOLITAIRE_ADMIN_TOKEN:-}
+      - GITHUB_CLIENT_ID=${GITHUB_CLIENT_ID:-}
+      - GITHUB_CLIENT_SECRET=${GITHUB_CLIENT_SECRET:-}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+    volumes:
+      - solitaire-data:/app/data
+    read_only: true
+    tmpfs:
+      - /run/nginx
+      - /tmp
+
+volumes:
+  solitaire-data:

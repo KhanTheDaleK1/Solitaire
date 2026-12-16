@@ -9,12 +9,28 @@ RUN npm ci
 COPY . .
 RUN npm run build
 
-# Stage 2: Serve with lightweight Nginx
-FROM nginx:alpine
+# Stage 2: Runtime (Node API + Nginx frontend reverse proxy)
+FROM node:22-alpine
 
-COPY --from=builder /app/dist /usr/share/nginx/html
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+WORKDIR /app
+
+COPY package*.json ./
+RUN npm ci --omit=dev && npm cache clean --force
+
+COPY server.js ./
+COPY --from=builder /app/dist ./dist
+COPY nginx-main.conf /etc/nginx/nginx.conf
+
+RUN apk add --no-cache nginx \
+ && mkdir -p /app/data /tmp \
+ && chown -R node:node /app
+
+ENV NODE_ENV=production \
+    HOST=127.0.0.1 \
+    PORT=3333
+
+USER node
 
 EXPOSE 80
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["sh", "-c", "node server.js & exec nginx -g 'daemon off;'"]

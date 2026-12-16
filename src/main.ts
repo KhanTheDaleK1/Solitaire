@@ -10,6 +10,22 @@ import { GameState, DrawMode, ScoringMode, UserStats } from './game/types';
 import { formatDate } from './game/dailyChallenge';
 import { getPuzzleArtwork } from './game/puzzleArt';
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string
+  ));
+}
+
+function isSafeHttpUrl(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 class SolitaireApp {
   private engine: SolitaireEngine;
   private sound: SoundManager;
@@ -497,12 +513,17 @@ class SolitaireApp {
 
     // Save OAuth credentials to .env
     document.getElementById('btn-save-oauth-config')?.addEventListener('click', async () => {
+      const adminToken = (document.getElementById('setup-admin-token') as HTMLInputElement)?.value.trim() || '';
       const clientId = (document.getElementById('setup-client-id') as HTMLInputElement)?.value.trim();
       const secret = (document.getElementById('setup-client-secret') as HTMLInputElement)?.value.trim();
       const googleClientId = (document.getElementById('setup-google-client-id') as HTMLInputElement)?.value.trim();
       const googleSecret = (document.getElementById('setup-google-client-secret') as HTMLInputElement)?.value.trim();
       const feedback = document.getElementById('setup-save-feedback');
 
+      if (!adminToken) {
+        alert('Please enter the SOLITAIRE_ADMIN_TOKEN configured on the server.');
+        return;
+      }
       if ((!clientId || !secret) && (!googleClientId || !googleSecret)) {
         alert('Please enter GitHub or Google Client ID and Client Secret.');
         return;
@@ -512,7 +533,8 @@ class SolitaireApp {
         githubClientId: clientId,
         githubClientSecret: secret,
         googleClientId,
-        googleClientSecret: googleSecret
+        googleClientSecret: googleSecret,
+        adminToken
       });
       if (success) {
         feedback?.classList.remove('hidden');
@@ -1399,10 +1421,10 @@ class SolitaireApp {
       .map((entry, idx) => `
         <div class="lb-row ${entry.isUser ? 'lb-row-user' : ''}">
           <span class="lb-rank">#${idx + 1}</span>
-          <span class="lb-badge">${entry.badge}</span>
+          <span class="lb-badge">${escapeHtml(entry.badge)}</span>
           <div class="lb-info">
-            <span class="lb-name">${entry.name}</span>
-            <span class="lb-sub">Lv.${entry.level} &bull; Fastest ${entry.time}</span>
+            <span class="lb-name">${escapeHtml(entry.name)}</span>
+            <span class="lb-sub">Lv.${entry.level} &bull; Fastest ${escapeHtml(entry.time)}</span>
           </div>
           <span class="lb-score">${entry.score.toLocaleString()}</span>
         </div>
@@ -1418,8 +1440,11 @@ class SolitaireApp {
 
     if (user) {
       labelEl.textContent = user.displayName?.split(' ')[0] || 'Player';
-      if (user.photoURL) {
-        avatarEl.innerHTML = `<img src="${user.photoURL}" alt="${user.displayName}" />`;
+      if (isSafeHttpUrl(user.photoURL)) {
+        const img = document.createElement('img');
+        img.src = user.photoURL;
+        img.alt = user.displayName || 'Player avatar';
+        avatarEl.replaceChildren(img);
       }
       loggedOutView.classList.add('hidden');
       loggedInView.classList.remove('hidden');

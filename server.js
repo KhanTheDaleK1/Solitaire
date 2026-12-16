@@ -55,22 +55,79 @@ function writeCloudSaves(saves) {
   }
 }
 
+const ENV_KEYS = ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'];
+
+function escapeForEnvFile(value) {
+  const clean = String(value).replace(/[\r\n]/g, '').trim();
+  return /^[A-Za-z0-9._~+\-/=:]+$/.test(clean) ? clean : JSON.stringify(clean);
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+}
+
+function escapeHtmlAttr(value) {
+  return escapeHtml(value);
+}
+
+function sanitizeOAuthUser(input) {
+  const user = input && typeof input === 'object' ? input : {};
+  const provider = user.provider === 'google' ? 'google' : user.provider === 'guest' ? 'guest' : 'github';
+  const email = typeof user.email === 'string' ? user.email.slice(0, 254) : '';
+  const displayName = typeof user.displayName === 'string' && user.displayName.trim()
+    ? user.displayName.trim().slice(0, 120)
+    : (email.split('@')[0] || 'Player');
+  let photoURL = typeof user.photoURL === 'string' ? user.photoURL.trim() : '';
+  try {
+    const parsed = new URL(photoURL);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') photoURL = '';
+  } catch {
+    photoURL = '';
+  }
+  const uid = typeof user.uid === 'string' && user.uid.trim() ? user.uid.trim().slice(0, 128) : `${provider}_user`;
+  return { uid, displayName, email, photoURL, provider };
+}
+
+function safeJsonForScript(value) {
+  return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+}
+
+function getPopupOrigin(req) {
+  try {
+    return new URL(getBaseOrigin(req)).origin;
+  } catch {
+    return 'null';
+  }
+}
+
 function setEnvVar(envContent, key, val) {
-  const escapedVal = val.trim();
+  if (!ENV_KEYS.includes(key)) throw new Error(`Refusing to write disallowed env key: ${key}`);
+  const escapedVal = escapeForEnvFile(val);
   const regex = new RegExp(`^${key}=.*$`, 'm');
   if (regex.test(envContent)) {
-    return envContent.replace(regex, `${key}=${escapedVal}`);
+    return envContent.replace(regex, () => `${key}=${escapedVal}`);
   }
   return (envContent.trim() + `\n${key}=${escapedVal}`).trim();
 }
 
 function getBaseOrigin(req) {
-  const host = req.headers['x-forwarded-host'] || req.headers.host || 'solitaire.beechem.dev';
-  const proto = req.headers['x-forwarded-proto'] || (host.includes('localhost') || host.includes('127.0.0.1') ? 'http' : 'https');
-  return `${proto}://${host}`;
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  const trustProxy = process.env.TRUST_PROXY === '1';
+  const rawHost = (trustProxy && forwardedHost) || req.headers.host || 'localhost';
+  const host = String(Array.isArray(rawHost) ? rawHost[0] : rawHost).split(',')[0].trim();
+  const cleanHost = host.replace(/[^a-zA-Z0-9.\-:]/g, '') || 'localhost';
+  const rawProto = trustProxy && forwardedProto ? String(forwardedProto).split(',')[0].trim().toLowerCase() : '';
+  const isLocal = cleanHost.includes('localhost') || cleanHost.includes('127.0.0.1') || cleanHost.startsWith('[::1]');
+  const proto = rawProto === 'https' || rawProto === 'http' ? rawProto : (isLocal ? 'http' : 'https');
+  return `${proto}://${cleanHost}`;
 }
 
-function renderOAuthSuccessPopup(authUser) {
+function renderOAuthSuccessPopup(authUser, req) {
+  const safeUser = sanitizeOAuthUser(authUser);
+  const openerOrigin = req ? safeJsonForScript(getPopupOrigin(req)) : '"*"';
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -79,15 +136,15 @@ function renderOAuthSuccessPopup(authUser) {
 </head>
 <body style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; text-align: center; padding: 40px; background: #0b472a; color: white;">
   <div style="font-size: 44px; margin-bottom: 12px;">👑</div>
-  <h2>Signed In as ${String(authUser.displayName || 'Player').replace(/</g, '&lt;')}!</h2>
+  <h2>Signed In as ${escapeHtml(safeUser.displayName)}!</h2>
   <p style="opacity: 0.85;">Syncing your MobilityWare Solitaire profile...</p>
   <script>
-    const user = ${JSON.stringify(authUser)};
+    const user = ${safeJsonForScript(safeUser)};
     try {
       localStorage.setItem('solitaire_auth_user', JSON.stringify(user));
     } catch (e) {}
     if (window.opener) {
-      window.opener.postMessage({ type: 'SOLITAIRE_AUTH_SUCCESS', user: user }, '*');
+      window.opener.postMessage({ type: 'SOLITAIRE_AUTH_SUCCESS', user: user }, ${openerOrigin});
       setTimeout(() => window.close(), 250);
     } else {
       window.location.href = '/';
@@ -156,6 +213,12 @@ const server = http.createServer(async (req, res) => {
 
   // 2. API Route: Save OAuth Credentials to .env
   if (pathname === '/api/auth/configure' && req.method === 'POST') {
+    const adminToken = process.env.SOLITAIRE_ADMIN_TOKEN || '';
+    if (!adminToken || req.headers['x-admin-token'] !== adminToken) {
+      res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ error: 'Unauthorized: configure endpoint requires SOLITAIRE_ADMIN_TOKEN' }));
+      return;
+    }
     try {
       const data = await readJsonBody(req);
       const envPath = path.join(__dirname, '.env');
@@ -175,7 +238,7 @@ const server = http.createServer(async (req, res) => {
         currentEnv = setEnvVar(currentEnv, 'GOOGLE_CLIENT_SECRET', process.env.GOOGLE_CLIENT_SECRET);
       }
 
-      fs.writeFileSync(envPath, currentEnv.trim() + '\n', 'utf8');
+      fs.writeFileSync(envPath, currentEnv.trim() + '\n', { encoding: 'utf8', mode: 0o600 });
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({
         success: true,
@@ -226,13 +289,13 @@ const server = http.createServer(async (req, res) => {
       }
 
       const ghUser = await ghRes.json();
-      const authUser = {
+      const authUser = sanitizeOAuthUser({
         uid: `gh_${ghUser.id || ghUser.login.toLowerCase()}`,
         displayName: ghUser.name || ghUser.login,
         email: ghUser.email || `${ghUser.login}@users.noreply.github.com`,
         photoURL: ghUser.avatar_url || `https://github.com/${encodeURIComponent(ghUser.login)}.png`,
         provider: 'github'
-      };
+      });
 
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ user: authUser }));
@@ -273,13 +336,13 @@ const server = http.createServer(async (req, res) => {
       }
 
       const hash = crypto.createHash('md5').update(email).digest('hex');
-      const authUser = {
+      const authUser = sanitizeOAuthUser({
         uid: `google_${hash.slice(0, 16)}`,
         displayName: name || email.split('@')[0],
         email,
         photoURL: `https://www.gravatar.com/avatar/${hash}?d=identicon&s=128`,
         provider: 'google'
-      };
+      });
 
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ user: authUser }));
@@ -324,7 +387,7 @@ const server = http.createServer(async (req, res) => {
     <div id="err" class="err"></div>
     <form id="f">
       <label for="u">GitHub Username</label>
-      <input id="u" type="text" placeholder="e.g. KhanTheDaleK1" value="${(usernameParam || 'KhanTheDaleK1').replace(/"/g, '&quot;')}" required autofocus />
+      <input id="u" type="text" placeholder="Your GitHub username" value="${escapeHtmlAttr(usernameParam || '')}" required autofocus />
       <button id="btn" type="submit">Continue as GitHub User</button>
     </form>
   </div>
@@ -345,7 +408,7 @@ const server = http.createServer(async (req, res) => {
         if (!res.ok || !data.user) throw new Error(data.error || 'Could not fetch GitHub profile');
         localStorage.setItem('solitaire_auth_user', JSON.stringify(data.user));
         if (window.opener) {
-          window.opener.postMessage({ type: 'SOLITAIRE_AUTH_SUCCESS', user: data.user }, '*');
+          window.opener.postMessage({ type: 'SOLITAIRE_AUTH_SUCCESS', user: data.user }, window.location.origin);
           window.close();
         } else {
           window.location.href = '/';
@@ -407,19 +470,20 @@ const server = http.createServer(async (req, res) => {
       });
 
       const ghUser = await userRes.json();
-      const authUser = {
+      const authUser = sanitizeOAuthUser({
         uid: `gh_${ghUser.id}`,
         displayName: ghUser.name || ghUser.login,
         email: ghUser.email || `${ghUser.login}@users.noreply.github.com`,
         photoURL: ghUser.avatar_url || '',
         provider: 'github'
-      };
+      });
 
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(renderOAuthSuccessPopup(authUser));
+      res.end(renderOAuthSuccessPopup(authUser, req));
     } catch (err) {
+      console.error('GitHub OAuth callback failed:', err);
       res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<h2>GitHub Authentication Failed</h2><p>${err.message}</p>`);
+      res.end(`<h2>GitHub Authentication Failed</h2><p>${escapeHtml(err.message || 'Authentication failed')}</p>`);
     }
     return;
   }
@@ -462,9 +526,9 @@ const server = http.createServer(async (req, res) => {
     <div id="err" class="err"></div>
     <form id="f">
       <label for="email">Google Email</label>
-      <input id="email" type="email" placeholder="evan.t.beechem@gmail.com" value="evan.t.beechem@gmail.com" required autofocus />
+      <input id="email" type="email" placeholder="you@example.com" value="" required autofocus />
       <label for="name">Display Name</label>
-      <input id="name" type="text" placeholder="Evan Beechem" value="Evan Beechem" />
+      <input id="name" type="text" placeholder="Your name (optional)" value="" />
       <button id="btn" type="submit">Continue with Google</button>
     </form>
   </div>
@@ -490,7 +554,7 @@ const server = http.createServer(async (req, res) => {
         if (!res.ok || !data.user) throw new Error(data.error || 'Google Sign-In failed');
         localStorage.setItem('solitaire_auth_user', JSON.stringify(data.user));
         if (window.opener) {
-          window.opener.postMessage({ type: 'SOLITAIRE_AUTH_SUCCESS', user: data.user }, '*');
+          window.opener.postMessage({ type: 'SOLITAIRE_AUTH_SUCCESS', user: data.user }, window.location.origin);
           window.close();
         } else {
           window.location.href = '/';
@@ -550,19 +614,20 @@ const server = http.createServer(async (req, res) => {
       });
 
       const gUser = await userRes.json();
-      const authUser = {
+      const authUser = sanitizeOAuthUser({
         uid: `google_${gUser.id}`,
         displayName: gUser.name || gUser.email?.split('@')[0] || 'Google Player',
         email: gUser.email || '',
         photoURL: gUser.picture || '',
         provider: 'google'
-      };
+      });
 
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(renderOAuthSuccessPopup(authUser));
+      res.end(renderOAuthSuccessPopup(authUser, req));
     } catch (err) {
+      console.error('Google OAuth callback failed:', err);
       res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(`<h2>Google Authentication Failed</h2><p>${err.message}</p>`);
+      res.end(`<h2>Google Authentication Failed</h2><p>${escapeHtml(err.message || 'Authentication failed')}</p>`);
     }
     return;
   }
@@ -615,10 +680,11 @@ const server = http.createServer(async (req, res) => {
     pathname = '/index.html';
   }
 
-  let filePath = path.join(DIST_DIR, pathname);
+  const resolvedDist = path.resolve(DIST_DIR);
+  let filePath = path.resolve(resolvedDist, `.${pathname}`);
 
   // Security: prevent path traversal outside dist
-  if (!filePath.startsWith(DIST_DIR)) {
+  if (filePath !== resolvedDist && !filePath.startsWith(resolvedDist + path.sep)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
@@ -652,6 +718,7 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Solitaire PWA server running on http://127.0.0.1:${PORT}`);
+const HOST = process.env.HOST || '127.0.0.1';
+server.listen(PORT, HOST, () => {
+  console.log(`Solitaire PWA server running on http://${HOST}:${PORT}`);
 });

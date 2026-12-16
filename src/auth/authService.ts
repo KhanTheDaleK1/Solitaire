@@ -52,12 +52,35 @@ export class AuthService {
 
   private initOAuthMessageListener(): void {
     window.addEventListener('message', (event) => {
-      if (event.data?.type === 'SOLITAIRE_AUTH_SUCCESS' && event.data.user) {
-        this.currentUser = event.data.user;
-        this.saveAuthUser(this.currentUser);
-        this.notifySubscribers();
-      }
+      if (!this.isTrustedAuthMessage(event)) return;
+      this.currentUser = this.sanitizeAuthUser(event.data.user);
+      this.saveAuthUser(this.currentUser);
+      this.notifySubscribers();
     });
+  }
+
+  private isTrustedAuthMessage(event: MessageEvent): boolean {
+    return event.origin === window.location.origin
+      && event.data?.type === 'SOLITAIRE_AUTH_SUCCESS'
+      && Boolean(event.data?.user);
+  }
+
+  private sanitizeAuthUser(input: unknown): AuthUser {
+    const user = (input && typeof input === 'object') ? input as Record<string, unknown> : {};
+    const email = typeof user.email === 'string' ? user.email.slice(0, 254) : '';
+    const displayName = typeof user.displayName === 'string' && user.displayName.trim()
+      ? user.displayName.trim().slice(0, 120)
+      : (email.split('@')[0] || 'Player');
+    let photoURL = typeof user.photoURL === 'string' ? user.photoURL.trim() : '';
+    try {
+      const parsed = new URL(photoURL);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') photoURL = '';
+    } catch {
+      photoURL = '';
+    }
+    const provider = user.provider === 'google' ? 'google' : user.provider === 'guest' ? 'guest' : 'github';
+    const uid = typeof user.uid === 'string' && user.uid.trim() ? user.uid.trim().slice(0, 128) : `${provider}_user`;
+    return { uid, displayName, email, photoURL, provider };
   }
 
   private initFirebase(): void {
@@ -148,13 +171,16 @@ export class AuthService {
     githubClientSecret?: string;
     googleClientId?: string;
     googleClientSecret?: string;
+    adminToken?: string;
   }): Promise<boolean> {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (config.adminToken) headers['X-Admin-Token'] = config.adminToken;
     const res = await fetch('/api/auth/configure', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(config)
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     return Boolean(data.success);
   }
 
@@ -178,15 +204,14 @@ export class AuthService {
 
       let resolved = false;
       const handler = (event: MessageEvent) => {
-        if (event.data?.type === 'SOLITAIRE_AUTH_SUCCESS' && event.data.user) {
-          resolved = true;
-          clearInterval(checkInterval);
-          window.removeEventListener('message', handler);
-          this.currentUser = event.data.user;
-          this.saveAuthUser(this.currentUser);
-          this.notifySubscribers();
-          resolve(this.currentUser!);
-        }
+        if (!this.isTrustedAuthMessage(event)) return;
+        resolved = true;
+        clearInterval(checkInterval);
+        window.removeEventListener('message', handler);
+        this.currentUser = this.sanitizeAuthUser(event.data.user);
+        this.saveAuthUser(this.currentUser);
+        this.notifySubscribers();
+        resolve(this.currentUser!);
       };
 
       window.addEventListener('message', handler);
@@ -261,7 +286,7 @@ export class AuthService {
       if (res.ok) {
         const data = await res.json();
         if (data.user) {
-          this.currentUser = data.user;
+          this.currentUser = this.sanitizeAuthUser(data.user);
           this.saveAuthUser(this.currentUser);
           this.notifySubscribers();
           return this.currentUser!;
@@ -318,7 +343,7 @@ export class AuthService {
       if (res.ok) {
         const data = await res.json();
         if (data.user) {
-          this.currentUser = data.user;
+          this.currentUser = this.sanitizeAuthUser(data.user);
           this.saveAuthUser(this.currentUser);
           this.notifySubscribers();
           return this.currentUser!;
